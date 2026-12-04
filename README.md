@@ -71,3 +71,33 @@ bash scripts/build.sh
 | `No space left on device` | source + out > 60 GB | pakai `build_target: recoveryimage`, jangan `bootimage` untuk A-only |
 | OrangeFox: gitlab tidak terjangkau | blokir jaringan runner | pakai varian `pbrp`/`twrp`, atau mirror gitlab |
 | `vendor/twrp/config/common.mk` tidak ada | local manifest tidak terpasang | pastikan `manifests/pbrp-local.xml` ada di `.repo/local_manifests` |
+
+## Status verifikasi (run nyata di repo ini)
+
+| varian | hasil | artefak | durasi job |
+|---|---|---|---|
+| TWRP | ✅ sukses | `twrp-recovery.img` (134 MB) | ~48 mnt |
+| PBRP | ✅ sukses | `pbrp-recovery.img` (134 MB) | ~49 mnt |
+| OrangeFox | ✅ sukses | `orangefox-recovery.img` + `OrangeFox-Unofficial-surya.zip` | ~46 mnt |
+
+Semua build menghasilkan `recovery.img` berukuran penuh partisi (134 MB untuk
+surya) dan juga mengunggah artefak log.
+
+### Masalah yang ditemukan & diperbaiki saat pemantauan
+
+1. **`ctx` tidak boleh dipakai di `name:` level job** → workflow langsung gagal
+   dengan "workflow file issue" (0 job). Diganti ekspresi eksplisit.
+2. **`vendor/twrp` bentrok** saat overlay PBRP (`linkfile` vs file nyata) →
+   tambah `<remove-project name="android_vendor_twrp" />` di local manifest.
+3. **OrangeFox**: runner GitHub **tidak bisa akses gitlab.com** → pakai mirror
+   resmi `github.com/OrangeFox-mirror/sync` + `--source github`.
+4. **`orangefox_sync.sh` mati** karena dijalankan dari PWD salah (butuh
+   `patches/patch-manifest-fox_12.1.diff` relatif) → `cd` ke folder sync.
+5. **Script mati di tengah `envsetup.sh`** karena `vendorsetup.sh` OrangeFox
+   memakai `[ -s $FOX_MANIFEST_ROOT/... ]` yang mengembalikan non-zero →
+   errexit dimatikan selama `source envsetup.sh` dan `lunch`.
+6. **Log build tidak terbaca dari luar** (blob storage) → kegagalan sekarang
+   dipancarkan sebagai annotation (`::error title=...`) berisi posisi perintah
+   dan 12 baris terakhir log, plus langkah pembuat issue otomatis.
+7. **Rilis penuh file antara** (`ramdisk`, `dtb` 134 MB) → hanya
+   `*-recovery.img` dan `*.zip` yang dirilis.
