@@ -177,7 +177,7 @@ jobs:
         run: find dist -type f -size +1M -printf '%p\t%s\n' | sort || true
 
       - name: Buat release
-        if: hashFiles('dist/**/*-recovery.img', 'dist/**/*.zip') != ''
+        if: hashFiles('dist/*-recovery.img', 'dist/*.zip') != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
@@ -189,6 +189,6 @@ jobs:
             - Target: `${{ env.BUILD_TARGET }}`
             - Varian: TWRP / PBRP / OrangeFox
           files: |
-            dist/**/*-recovery.img
-            dist/**/*.zip
+            dist/*-recovery.img
+            dist/*.zip
           fail_on_unmatched_files: false

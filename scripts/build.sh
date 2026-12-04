@@ -254,7 +254,12 @@ mkdir -p "$ART"
 shopt -s nullglob
 FOUND=0
 for f in "$OUT"/*.img "$OUT"/*.zip; do
-  cp -f "$f" "$ART/${VARIANT}-$(basename "$f")"
+  base="$(basename "$f")"
+  # lewati image antara (ramdisk/dtb) supaya upload ringan & rilis bersih
+  case "$base" in
+    *ramdisk*|*dtb*|*dtbo*) continue ;;
+  esac
+  cp -f "$f" "$ART/${VARIANT}-${base}"
   FOUND=1
 done
 [ "$FOUND" -eq 1 ] || fail "tidak ada .img/.zip di $OUT"
