@@ -211,7 +211,12 @@ free -h || true
 set +u
 if ! mka -j"$JOBS" "$BUILD_TARGET"; then
   free -h || true
-  fail "make $BUILD_TARGET gagal"
+  # Emit baris error yang sebenarnya sebagai annotation supaya kelihatan di UI/API
+  grep -aE '(^|[^a-z])(error:|fatal error:|FAILED:|ninja: build stopped|No rule to make target)' "$LOG" \
+    | grep -av '^::' | tail -8 | while IFS= read -r line; do
+      printf '::error title=%s build::%s\n' "$VARIANT" "${line:0:400}"
+    done
+  fail "make $BUILD_TARGET gagal (lihat log build-${VARIANT}.log)"
 fi
 set -u
 endgroup
