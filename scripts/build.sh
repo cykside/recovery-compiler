@@ -192,9 +192,15 @@ export ALLOW_MISSING_DEPENDENCIES=true
 export WITH_SU=false
 export FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER="${FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER:-1}"
 
-set +u
-# shellcheck disable=SC1091
-source build/envsetup.sh
+# PENTING: vendorsetup.sh bawaan TWRP/OrangeFox banyak memakai `[ ... ]` dan
+# perintah yang mengembalikan non-zero (mis. `[ -s $FOX_MANIFEST_ROOT/... ]`).
+# Kalau errexit/ERR trap masih aktif saat file itu di-source, shell langsung
+# mati -> matikan dulu, baru hidupkan lagi setelah lunch.
+export FOX_MANIFEST_ROOT="$SRCPATH"
+export FOX_BUILD_DEVICE="$DEVICE"
+set +eu
+# shellcheck disable=SC1090,SC1091
+source build/envsetup.sh 2>/dev/null || true
 set -u
 
 if [ "$VARIANT" = "orangefox" ]; then
@@ -204,16 +210,18 @@ else
 fi
 
 LUNCH_OK=0
-set +u
+set +eu
 for L in ${EXTRA_LUNCH:-} $CANDIDATES; do
   [ -z "$L" ] && continue
-  if lunch "$L" >/dev/null 2>&1; then
+  if lunch "$L" > /tmp/lunch.out 2>&1; then
     info "Lunch: $L"
     LUNCH_OK=1
     break
   fi
+  info "lunch $L gagal, kutipan error:"
+  grep -aE 'error|Error|not found|No such|unknown' /tmp/lunch.out | tail -3 || tail -3 /tmp/lunch.out
 done
-set -u
+set -eu
 [ "$LUNCH_OK" -eq 1 ] || fail "tidak ada lunch target valid (dicoba: $CANDIDATES)"
 endgroup
 
