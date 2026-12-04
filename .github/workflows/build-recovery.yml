@@ -80,7 +80,7 @@ jobs:
   # ---------------------------------------------------------------------
   build:
     needs: prepare
-    name: ${{ matrix.variant }} · ${{ env.DEVICE }}
+    name: ${{ matrix.variant }}-${{ github.event.inputs.device || 'surya' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     strategy:
@@ -164,7 +164,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Recovery ${{ env.DEVICE }} #${{ github.run_number }}
+          name: Recovery ${{ github.event.inputs.device || 'surya' }} #${{ github.run_number }}
           body: |
             Build otomatis recovery untuk `${{ env.DEVICE }}`.
 
