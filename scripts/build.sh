@@ -45,6 +45,14 @@ fail() {
   exit 1
 }
 
+# Jejak error: kalau mati karena set -e, laporkan perintah & ekor log sebagai
+# annotation (satu-satunya kanal yang terbaca tanpa membuka halaman log).
+trap 'rc=$?; [ $rc -eq 0 ] && exit 0;
+      printf "::error title=%s gagal di::%s\n" "$VARIANT" "${BASH_COMMAND:0:300}";
+      if [ -s "$LOG" ]; then grep -av "^::" "$LOG" | grep -av "^[[:space:]]*$" | tail -12 |
+        while IFS= read -r l; do printf "::error title=%s log::%s\n" "$VARIANT" "${l:0:400}"; done; fi;
+      exit $rc' ERR
+
 export ALLOW_MISSING_DEPENDENCIES=true
 export LC_ALL=C
 export TZ="${TZ:-UTC}"
