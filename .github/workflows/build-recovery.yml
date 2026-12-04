@@ -130,6 +130,7 @@ jobs:
 
       - name: Laporkan kegagalan (issue berisi ekor log)
         if: failure()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VARIANT: ${{ matrix.variant }}
@@ -160,12 +161,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------
-  # Release (opsional, hanya kalau ada artefak)
+  # Release (dijalankan kalau ada image recovery / zip hasil build)
   # ---------------------------------------------------------------------
   release:
     needs: build
     if: always() && needs.build.result != 'skipped'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Download semua artefak
         uses: actions/download-artifact@v4
@@ -173,22 +176,42 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Daftar file
-        run: find dist -type f -size +1M -printf '%p\t%s\n' | sort || true
+      - name: Kumpulkan file rilis
+        id: collect
+        run: |
+          mkdir -p upload
+          find dist -maxdepth 2 -type f \( -name '*-recovery.img' -o -name '*.zip' \) \
+            -exec cp -f {} upload/ \;
+          COUNT=$(find upload -type f | wc -l)
+          echo "count=$COUNT"
+          ls -lh upload || true
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::warning::Tidak ada image recovery/zip untuk dirilis"
+            echo "has_files=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_files=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Buat release
-        if: hashFiles('dist/*-recovery.img', 'dist/*.zip') != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Recovery ${{ github.event.inputs.device || 'surya' }} #${{ github.run_number }}
-          body: |
-            Build otomatis recovery untuk `${{ env.DEVICE }}`.
+        if: steps.collect.outputs.has_files == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          NOTES=$(cat <<EOF
+          Build otomatis recovery untuk device \`${{ env.DEVICE }}\`.
 
-            - Device tree: ${{ env.DEVICE_TREE }} (`${{ env.DT_BRANCH }}`)
-            - Target: `${{ env.BUILD_TARGET }}`
-            - Varian: TWRP / PBRP / OrangeFox
-          files: |
-            dist/*-recovery.img
-            dist/*.zip
-          fail_on_unmatched_files: false
+          - Device tree: ${{ env.DEVICE_TREE }} (\`${{ env.DT_BRANCH }}\`)
+          - Target: \`${{ env.BUILD_TARGET }}\`
+          - Commit device tree: \`${{ env.DT_BRANCH_SHA || 'n/a' }}\`
+          - Varian: TWRP / PBRP / OrangeFox
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" upload/* --clobber
+          else
+            gh release create "$TAG" upload/* \
+              --title "Recovery ${{ env.DEVICE }} #${{ github.run_number }}" \
+              --notes "$NOTES"
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[].name'
