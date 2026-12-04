@@ -33,7 +33,17 @@ exec > >(tee -a "$LOG") 2>&1
 group()    { printf '::group::%s\n' "$*"; }
 endgroup() { printf '::endgroup::\n'; }
 info()     { printf '\033[1;36m[*] %s\033[0m\n' "$*"; }
-fail()     { printf '::error title=Build %s gagal::%s\n' "$VARIANT" "$*"; exit 1; }
+fail() {
+  printf '::error title=Build %s gagal::%s\n' "$VARIANT" "$*"
+  # pancarkan ekor log sebagai annotation supaya error-nya kelihatan tanpa
+  # harus membuka halaman log (juga terbaca lewat REST API)
+  if [ -s "$LOG" ]; then
+    grep -av '^::' "$LOG" | grep -av '^[[:space:]]*$' | tail -6 | while IFS= read -r l; do
+      printf '::error title=%s log::%s\n' "$VARIANT" "${l:0:400}"
+    done
+  fi
+  exit 1
+}
 
 export ALLOW_MISSING_DEPENDENCIES=true
 export LC_ALL=C
