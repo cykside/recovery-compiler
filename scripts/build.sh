@@ -82,18 +82,33 @@ case "$VARIANT" in
     repo_sync
     ;;
   orangefox)
-    # Jalur resmi OrangeFox: sync repo di gitlab, lalu orangefox_sync.sh
-    git clone -q --depth=1 -b master https://gitlab.com/OrangeFox/sync.git "$WORKSPACE/ofox-sync" \
-      || fail "gagal clone OrangeFox sync (gitlab.com tidak terjangkau)"
-    chmod +x "$WORKSPACE/ofox-sync/orangefox_sync.sh"
-    # script fox memanggil helper lain lewat nama relatif -> tambahkan ke PATH
-    export PATH="$WORKSPACE/ofox-sync:$PATH"
-    bash "$WORKSPACE/ofox-sync/orangefox_sync.sh" --branch 12.1 --path "$SRCPATH" \
-      || fail "orangefox_sync.sh gagal (cek akses gitlab.com dari runner)"
+    # Catatan: runner GitHub Actions tidak bisa menjangkau gitlab.com, jadi
+    # pakai mirror resmi OrangeFox di GitHub dan --source github.
+    SYNC_DIR="$WORKSPACE/ofox-sync"
+    rm -rf "$SYNC_DIR"
+    for url in https://github.com/OrangeFox-mirror/sync.git \
+               https://gitlab.com/OrangeFox/sync.git; do
+      if git clone -q --depth=1 -b master "$url" "$SYNC_DIR" 2>/dev/null; then
+        info "OrangeFox sync diambil dari $url"
+        break
+      fi
+      info "gagal clone $url, coba sumber lain..."
+    done
+    [ -f "$SYNC_DIR/orangefox_sync.sh" ] || fail "tidak bisa mendapatkan OrangeFox sync (github & gitlab gagal)"
+
+    chmod +x "$SYNC_DIR/orangefox_sync.sh"
+    # script memakai path relatif terhadap PWD (patches/, dll) -> wajib cd dulu
+    cd "$SYNC_DIR"
+    bash ./orangefox_sync.sh --branch 12.1 --path "$SRCPATH" --source github \
+      || fail "orangefox_sync.sh gagal"
+
     cd "$SRCPATH"
     if [ ! -d bootable/recovery/gui/theme ]; then
-      git clone -q --depth=1 https://gitlab.com/OrangeFox/misc/theme.git bootable/recovery/gui/theme \
-        || info "theme OrangeFox gagal di-clone (build tetap lanjut)"
+      git clone -q --depth=1 https://github.com/OrangeFox-mirror/theme.git \
+          bootable/recovery/gui/theme 2>/dev/null \
+        || git clone -q --depth=1 https://gitlab.com/OrangeFox/misc/theme.git \
+             bootable/recovery/gui/theme 2>/dev/null \
+        || info "theme OrangeFox tidak ter-clone, build tetap lanjut"
     fi
     ;;
   *) fail "VARIANT tidak dikenal: $VARIANT" ;;
@@ -124,48 +139,31 @@ for dep in omni.dependencies twrp.dependencies ofox.dependencies; do
   [ -f "$DT_PATH/$dep" ] || printf '[\n]\n' > "$DT_PATH/$dep"
 done
 
-# --- OrangeFox: butuh product makefile ofox_<device>.mk -------------------
-if [ "$VARIANT" = "orangefox" ] && [ ! -f "$DT_PATH/ofox_${DEVICE}.mk" ]; then
-  BASE_MK=""
-  for cand in "twrp_${DEVICE}.mk" "fox_${DEVICE}.mk" "omni_${DEVICE}.mk" \
-              "device_${DEVICE}.mk" "lineage_${DEVICE}.mk"; do
-    if [ -f "$DT_PATH/$cand" ]; then
-      BASE_MK="$cand"
-      break
-    fi
-  done
-  if [ -z "$BASE_MK" ]; then
-    BASE_MK="$(ls "$DT_PATH"/*_"${DEVICE}".mk 2>/dev/null | head -1 | xargs -r basename)"
+# --- OrangeFox: pastikan ada product makefile yang bisa di-lunch ----------
+# Biasanya device tree sudah punya (twrp_<device>.mk / fox_<device>.mk) dan
+# OrangeFox sync sudah mem-patch vendor/twrp/config/common.mk. Kalau tidak ada
+# sama sekali, buat twrp_<device>.mk minimal supaya lunch tetap jalan.
+if [ "$VARIANT" = "orangefox" ]; then
+  if ! ls "$DT_PATH"/*_"${DEVICE}".mk >/dev/null 2>&1; then
+    info "Tidak ada product makefile di DT, buat twrp_${DEVICE}.mk minimal"
+    BRAND=$(grep -hE '^PRODUCT_BRAND\s*:=' "$DT_PATH"/*.mk 2>/dev/null | head -1 | sed 's/.*:= *//')
+    MODEL=$(grep -hE '^PRODUCT_MODEL\s*:=' "$DT_PATH"/*.mk 2>/dev/null | head -1 | sed 's/.*:= *//')
+    {
+      echo "PRODUCT_RELEASE_NAME := ${DEVICE}"
+      echo
+      echo "\$(call inherit-product, vendor/twrp/config/common.mk)"
+      echo "\$(call inherit-product, device/${VENDOR}/${DEVICE}/device.mk)"
+      echo
+      echo "PRODUCT_DEVICE := ${DEVICE}"
+      echo "PRODUCT_NAME := twrp_${DEVICE}"
+      echo "PRODUCT_BRAND := ${BRAND:-$VENDOR}"
+      echo "PRODUCT_MODEL := ${MODEL:-$DEVICE}"
+      echo "PRODUCT_MANUFACTURER := ${VENDOR}"
+    } > "$DT_PATH/twrp_${DEVICE}.mk"
+    printf '\nPRODUCT_MAKEFILES += $(LOCAL_DIR)/twrp_%s.mk\n' "$DEVICE" \
+      >> "$DT_PATH/AndroidProducts.mk"
   fi
-  [ -n "$BASE_MK" ] || fail "tidak menemukan product makefile di device tree $DT_PATH"
-
-  info "Buat ofox_${DEVICE}.mk (base: $BASE_MK)"
-  BRAND=$(grep -hE '^PRODUCT_BRAND\s*:=' "$DT_PATH/$BASE_MK" | head -1 | sed 's/.*:= *//')
-  MODEL=$(grep -hE '^PRODUCT_MODEL\s*:=' "$DT_PATH/$BASE_MK" | head -1 | sed 's/.*:= *//')
-  MANUF=$(grep -hE '^PRODUCT_MANUFACTURER\s*:=' "$DT_PATH/$BASE_MK" | head -1 | sed 's/.*:= *//')
-  BRAND=${BRAND:-${VENDOR}}
-  MANUF=${MANUF:-${VENDOR}}
-  MODEL=${MODEL:-${DEVICE}}
-  # Salin hanya baris non-inherit, lalu tulis ulang inherit ke vendor/twrp
-  cat > "$DT_PATH/ofox_${DEVICE}.mk" <<EOF
-# Dibuat otomatis oleh recovery-compiler (scripts/build.sh) dari ${BASE_MK}
-_ofox_device_path := device/${VENDOR}/${DEVICE}
-
-PRODUCT_RELEASE_NAME := ${DEVICE}
-
-\$(call inherit-product, vendor/twrp/config/common.mk)
-\$(call inherit-product, \$(_ofox_device_path)/device.mk)
-
-PRODUCT_DEVICE := ${DEVICE}
-PRODUCT_NAME := ofox_${DEVICE}
-PRODUCT_BRAND := ${BRAND}
-PRODUCT_MODEL := ${MODEL}
-PRODUCT_MANUFACTURER := ${MANUF}
-EOF
-
-  printf '\nPRODUCT_MAKEFILES += $(LOCAL_DIR)/ofox_%s.mk\n' "$DEVICE" \
-    >> "$DT_PATH/AndroidProducts.mk"
-  cat "$DT_PATH/ofox_${DEVICE}.mk"
+  info "Product makefile: $(cd "$DT_PATH" && ls ./*_"${DEVICE}".mk | xargs -n1 basename | tr '\n' ' ')"
 fi
 endgroup
 
@@ -182,7 +180,7 @@ source build/envsetup.sh
 set -u
 
 if [ "$VARIANT" = "orangefox" ]; then
-  CANDIDATES="ofox_${DEVICE}-eng twrp_${DEVICE}-eng"
+  CANDIDATES="twrp_${DEVICE}-eng"
 else
   CANDIDATES="twrp_${DEVICE}-eng"
 fi
