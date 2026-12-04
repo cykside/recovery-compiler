@@ -1,0 +1,34 @@
+name: Smoke test scripts
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'manifests/**'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (shellcheck + yaml + manifest xml)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck libxml2-utils
+
+      - name: shellcheck
+        run: shellcheck -S warning -e SC2086,SC1090,SC1091 scripts/*.sh
+
+      - name: Validasi XML local manifest
+        run: for f in manifests/*.xml; do xmllint --noout "$f" && echo "OK $f"; done
+
+      - name: Validasi YAML workflow
+        run: |
+          python3 -m pip install --quiet --break-system-packages pyyaml
+          python3 -c "import glob,yaml; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')]; print('YAML OK')"

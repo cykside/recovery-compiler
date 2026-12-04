@@ -1,0 +1,177 @@
+name: Build Recovery (TWRP / PBRP / OrangeFox)
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Recovery yang dibuild'
+        type: choice
+        default: 'all'
+        options:
+          - all
+          - twrp
+          - pbrp
+          - orangefox
+      device:
+        description: 'Codename device'
+        required: true
+        default: 'surya'
+      vendor:
+        description: 'Vendor device'
+        required: true
+        default: 'xiaomi'
+      device_tree:
+        description: 'URL device tree'
+        required: true
+        default: 'https://github.com/cykside/android_device_xiaomi_surya-pbrp'
+      dt_branch:
+        description: 'Branch device tree'
+        required: true
+        default: 'android-12.1'
+      build_target:
+        description: 'Target make'
+        type: choice
+        default: 'recoveryimage'
+        options:
+          - recoveryimage
+          - bootimage
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - 'scripts/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recovery-${{ github.ref }}-${{ github.event.inputs.variant || 'all' }}
+  cancel-in-progress: false
+
+env:
+  DEVICE: ${{ github.event.inputs.device || 'surya' }}
+  VENDOR: ${{ github.event.inputs.vendor || 'xiaomi' }}
+  DEVICE_TREE: ${{ github.event.inputs.device_tree || 'https://github.com/cykside/android_device_xiaomi_surya-pbrp' }}
+  DT_BRANCH: ${{ github.event.inputs.dt_branch || 'android-12.1' }}
+  BUILD_TARGET: ${{ github.event.inputs.build_target || 'recoveryimage' }}
+  CCACHE_MAXSIZE: 6G
+  TZ: Asia/Jakarta
+
+jobs:
+  # ---------------------------------------------------------------------
+  # Tentukan matrix dari input `variant`
+  # ---------------------------------------------------------------------
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      variants: ${{ steps.set.outputs.variants }}
+    steps:
+      - id: set
+        run: |
+          case "${{ github.event.inputs.variant || 'all' }}" in
+            all)       V='["twrp","pbrp","orangefox"]' ;;
+            *)         V='["${{ github.event.inputs.variant }}"]' ;;
+          esac
+          echo "variants=$V" >> "$GITHUB_OUTPUT"
+          echo "Matrix: $V"
+
+  # ---------------------------------------------------------------------
+  # Build
+  # ---------------------------------------------------------------------
+  build:
+    needs: prepare
+    name: ${{ matrix.variant }} · ${{ env.DEVICE }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        variant: ${{ fromJSON(needs.prepare.outputs.variants) }}
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Siapkan environment (disk, swap, paket, repo, ccache)
+        run: bash scripts/setup-env.sh
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ matrix.variant }}-${{ env.DEVICE }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ matrix.variant }}-${{ env.DEVICE }}-
+
+      - name: Sync + build
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: bash scripts/build.sh
+
+      - name: Simpan ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ matrix.variant }}-${{ env.DEVICE }}-${{ github.run_id }}
+
+      - name: Upload artefak
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.variant }}-${{ env.DEVICE }}
+          path: |
+            artifacts/**
+            build-${{ matrix.variant }}.log
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0
+
+      - name: Ringkasan
+        if: always()
+        run: |
+          {
+            echo "### ${{ matrix.variant }} · ${{ env.DEVICE }}"
+            echo ""
+            echo "| item | nilai |"
+            echo "|---|---|"
+            echo "| device tree | ${{ env.DEVICE_TREE }} \`${{ env.DT_BRANCH }}\` |"
+            echo "| commit DT | ${DT_BRANCH_SHA:-n/a} |"
+            echo "| target | ${{ env.BUILD_TARGET }} |"
+            echo "| status | ${{ job.status }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------
+  # Release (opsional, hanya kalau ada artefak)
+  # ---------------------------------------------------------------------
+  release:
+    needs: build
+    if: always() && needs.build.result != 'skipped'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download semua artefak
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Daftar file
+        run: find dist -type f -size +1M -printf '%p\t%s\n' | sort || true
+
+      - name: Buat release
+        if: hashFiles('dist/**/*.img', 'dist/**/*.zip') != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Recovery ${{ env.DEVICE }} #${{ github.run_number }}
+          body: |
+            Build otomatis recovery untuk `${{ env.DEVICE }}`.
+
+            - Device tree: ${{ env.DEVICE_TREE }} (`${{ env.DT_BRANCH }}`)
+            - Target: `${{ env.BUILD_TARGET }}`
+            - Varian: TWRP / PBRP / OrangeFox
+          files: |
+            dist/**/*.img
+            dist/**/*.zip
+          fail_on_unmatched_files: false
