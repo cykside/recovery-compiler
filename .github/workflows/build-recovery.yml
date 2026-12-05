@@ -194,35 +194,18 @@ jobs:
 
       - name: Buat release
         if: steps.collect.outputs.has_files == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -u
-          TAG="build-${GITHUB_RUN_NUMBER}"
-          TITLE="Recovery ${DEVICE} #${GITHUB_RUN_NUMBER}"
-          echo "Tag: $TAG"
-          ls -lh upload
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Recovery ${{ env.DEVICE }} #${{ github.run_number }}
+          fail_on_unmatched_files: false
+          body: |
+            Build otomatis recovery untuk device `${{ env.DEVICE }}`.
 
-          NOTES=$(printf '%s\n' \
-            "Build otomatis recovery untuk device \`${DEVICE}\` (recovery-compiler CI)." \
-            "" \
-            "- Device tree: ${DEVICE_TREE} (branch \`${DT_BRANCH}\`)" \
-            "- Target make: \`${BUILD_TARGET}\`" \
-            "- Varian: TWRP / PBRP / OrangeFox" \
-            "- Workflow run: #${GITHUB_RUN_NUMBER}")
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            if ! OUT=$(gh release upload "$TAG" upload/* --clobber 2>&1); then
-              echo "::error title=gh release upload gagal::$(echo "$OUT" | tr '\n' ' ' | cut -c1-600)"
-              exit 1
-            fi
-            echo "$OUT"
-          else
-            if ! OUT=$(gh release create "$TAG" upload/* --title "$TITLE" --notes "$NOTES" 2>&1); then
-              echo "::error title=gh release create gagal::$(echo "$OUT" | tr '\n' ' ' | cut -c1-600)"
-              exit 1
-            fi
-            echo "$OUT"
-          fi
-
-          gh release view "$TAG" --json assets --jq '.assets[].name'
+            - Device tree: `${{ env.DEVICE_TREE }}` (branch `${{ env.DT_BRANCH }}`)
+            - Target make: `${{ env.BUILD_TARGET }}`
+            - Varian: TWRP / PBRP / OrangeFox
+            - Commit workflow: `${{ github.sha }}`
+          files: |
+            upload/*.img
+            upload/*.zip
