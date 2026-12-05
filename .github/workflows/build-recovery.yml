@@ -197,21 +197,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: build-${{ github.run_number }}
+          TITLE: Recovery ${{ env.DEVICE }} #${{ github.run_number }}
         run: |
-          NOTES=$(cat <<EOF
-          Build otomatis recovery untuk device \`${{ env.DEVICE }}\`.
+          NOTES=$(printf '%s\n' \
+            "Build otomatis recovery untuk device \`$DEVICE\` (dari recovery-compiler CI)." \
+            "" \
+            "- Device tree: $DEVICE_TREE (branch \`$DT_BRANCH\`)" \
+            "- Target make: \`$BUILD_TARGET\`" \
+            "- Varian: TWRP / PBRP / OrangeFox" \
+            "- Workflow run: #${{ github.run_number }}")
 
-          - Device tree: ${{ env.DEVICE_TREE }} (\`${{ env.DT_BRANCH }}\`)
-          - Target: \`${{ env.BUILD_TARGET }}\`
-          - Commit device tree: \`${{ env.DT_BRANCH_SHA || 'n/a' }}\`
-          - Varian: TWRP / PBRP / OrangeFox
-          EOF
-          )
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" upload/* --clobber
           else
-            gh release create "$TAG" upload/* \
-              --title "Recovery ${{ env.DEVICE }} #${{ github.run_number }}" \
-              --notes "$NOTES"
+            gh release create "$TAG" upload/* --title "$TITLE" --notes "$NOTES"
           fi
+
           gh release view "$TAG" --json assets --jq '.assets[].name'
